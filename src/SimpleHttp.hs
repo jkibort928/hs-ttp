@@ -26,7 +26,7 @@ import Version (serverHeader)
 bufferSize :: Int
 bufferSize = 1024
 
-chunkSize :: Int64 -- ByteString.Lazy ( splitAt ) needs it to be this way 
+chunkSize :: Int64 -- ByteString.Lazy ( splitAt ) needs it to be this type 
 chunkSize = 4096
 
 maxHeaderLength :: Int
@@ -44,54 +44,36 @@ sendTimeout = 30000000 -- 30 seconds to receive a chunk
 supportedMethods :: [String]
 supportedMethods = ["GET", "HEAD"]
 
---- HTTP Redirect Codes ---
-
--- Moved Permanently
-send301 :: Socket -> String -> IO ()
-send301 sock url = sendAll sock $ BSC.pack ("HTTP/1.1 301 Moved Permanently\r\nLocation: " ++ url ++ "\r\nContent-Length: 0\r\n\r\n")
-
---- HTTP Error Status Codes ---
-
--- Malformed request
-send400 :: Socket -> IO ()
-send400 sock = sendAll sock $ BSC.pack "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n"
-
--- File is not readable or is outside the server root
-send403 :: Socket -> IO ()
-send403 sock = sendAll sock $ BSC.pack "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n"
-
--- File not found (or outside the scope of the server directory)
-send404 :: Socket -> IO ()
-send404 sock = sendAll sock $ BSC.pack "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"
-
--- Invalid method
-send501 :: Socket -> IO ()
-send501 sock = sendAll sock $ BSC.pack "HTTP/1.1 501 Not Implemented\r\nContent-Length: 0\r\n\r\n"
-
--- Invalid version
-send505 :: Socket -> IO ()
-send505 sock = sendAll sock $ BSC.pack "HTTP/1.1 505 HTTP Version Not Supported\r\nContent-Length: 0\r\n\r\n"
-
 ---------- Helpers ------------
 
--- File mimetypes
-getMime :: String -> String
-getMime path = BSC.unpack $ defaultMimeLookup (T.pack path)
+-- Constructs an "error status" and sends it to socket
+sendStatus :: Int -> String -> [(String, String)] -> Socket -> IO String
+sendStatus code reason extraHeaders sock = do
+    let statusLine = show code ++ " " ++ reason
+        headers = extraHeaders ++ [("Content-Length", "0")]
+        payload = "HTTP/1.1 " ++ statusLine ++ "\r\n" ++ concatMap fmtHeader headers ++ "\r\n"
+    sendAll sock (BSC.pack payload)
+    return statusLine
+    where
+        fmtHeader :: (String, String) -> String
+        fmtHeader (k, v) = k ++ ": " ++ v ++ "\r\n"
+
+--- HTTP Redirect Codes ---
+send301 :: Socket -> String -> IO String
+send301 sock url = sendStatus 301 "Moved Permanently" [("Location", url)] sock
+
+--- HTTP Error Status Codes ---
+send400, send403, send404, send501, send505 :: Socket -> IO String
+send400 = sendStatus 400 "Bad Request" []
+send403 = sendStatus 403 "Forbidden" []
+send404 = sendStatus 404 "Not Found" []
+send501 = sendStatus 501 "Not Implemented" []
+send505 = sendStatus 505 "HTTP Version Not Supported" []
 
 -- Format as "YYYY-MM-DD HH:MM:SS"
 getTimeStamp :: IO String
 getTimeStamp = formatTime defaultTimeLocale "%F %T" <$> getZonedTime
 -- %F = %Y-%m-%d, %T = %H:%M:%S
-
--- Splits a ByteString immediately after the first occurrence of a delimiter.
--- The delimiter is kept on the left side of the split.
-splitAfter :: BS.ByteString -> BS.ByteString -> (BS.ByteString, BS.ByteString)
-splitAfter delim buff = case BS.breakSubstring delim buff of
-    (before, matchAndAfter)
-        | BS.null matchAndAfter -> (buff, BS.empty)
-        | otherwise             -> 
-            let (match, after) = BS.splitAt (BS.length delim) matchAndAfter
-            in (before `BS.append` match, after)
 
 -- Takes socket and a starting buffer (leftover bytes after end of previous http request)
 -- Returns (requestHeader, leftovers)
@@ -104,6 +86,16 @@ readRequest sock leftovers = do
     where
         delim = BSC.pack "\r\n\r\n"
         overlapSz = (BS.length delim) - 1 -- A delim can only be split with a max of n-1 on each side
+
+        -- Splits a ByteString immediately after the first occurrence of a delimiter.
+        -- The delimiter is kept on the left side of the split.
+        splitAfter :: BS.ByteString -> BS.ByteString -> (BS.ByteString, BS.ByteString)
+        splitAfter delim buff = case BS.breakSubstring delim buff of
+            (before, matchAndAfter)
+                | BS.null matchAndAfter -> (buff, BS.empty)
+                | otherwise             -> 
+                    let (match, after) = BS.splitAt (BS.length delim) matchAndAfter
+                    in (before `BS.append` match, after)
         
         getHeaders :: BS.ByteString -> BS.ByteString -> IO (BS.ByteString, BS.ByteString)
         getHeaders acc chunk = do
@@ -153,7 +145,7 @@ httpDecode sock leftovers = do
 
     where
         -- Does IO action then returns empty
-        failWith :: IO () -> IO (String, String, BS.ByteString)
+        failWith :: IO a -> IO (String, String, BS.ByteString)
         failWith errAction = errAction >> return ("", "", BS.empty)
     
         -- Breaks up the request line by spaces into a triple
@@ -171,7 +163,7 @@ httpDecode sock leftovers = do
         
 
 -- Sends the requested file, crafting the HTTP request
-sendFile :: Bool -> String -> Socket -> IO ()
+sendFile :: Bool -> String -> Socket -> IO String
 sendFile isHead filePath sock = do
 
     hasAccess <- fileAccess filePath True False False
@@ -201,8 +193,13 @@ sendFile isHead filePath sock = do
         unless isHead $ do
             fileContents <- BSL.readFile filePath
             sendChunks sock fileContents
+
+        return "200 OK"
             
     where
+        getMime :: String -> String
+        getMime path = BSC.unpack $ defaultMimeLookup (T.pack path)
+    
         sendChunks :: Socket -> BSL.ByteString -> IO ()
         sendChunks sock' content = do
             let (chunk, rest) = BSL.splitAt chunkSize content -- Split the content into chunkSize sized chunks
@@ -215,7 +212,7 @@ sendFile isHead filePath sock = do
 
 -- Sends a generated HTML file representing the list of files
 -- Path is relative to the server root
-sendHtmlIndex :: Bool -> String -> [String] -> Socket -> IO ()
+sendHtmlIndex :: Bool -> String -> [String] -> Socket -> IO String
 sendHtmlIndex isHead path contents sock = do
 
     let generatedPage = BSC.pack $ htmlBegin ++ htmlList ++ htmlEnd
@@ -229,6 +226,7 @@ sendHtmlIndex isHead path contents sock = do
     sendAll sock header
     unless isHead $ do
         sendAll sock generatedPage
+    return "200 OK"
 
     where
         htmlBegin = "<!DOCTYPE html><html lang=\"en\"><head><meta http-equiv=\"content-type\" content=\"text/html; charset=UTF-8\"><meta charset=\"UTF-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta http-equiv=\"X-UA-Compatible\" content=\"ie=edge\"><title>Index</title></head><body><h1>Index</h1>"
@@ -245,7 +243,8 @@ sendHtmlIndex isHead path contents sock = do
                 helper (c:cs)       res = helper cs         (c:res)
         
 -- Perform proper checking before calling sendFile to send the file to the client over http
-respond :: (String, String) -> String -> Socket -> [String] -> IO ()
+-- Returns response result string for logging purposes
+respond :: (String, String) -> String -> Socket -> [String] -> IO String
 respond (method, filePath) root sock flags = do
     absRoot <- makeAbsolute root
 
@@ -259,9 +258,9 @@ respond (method, filePath) root sock flags = do
             isFile      <- doesFileExist absFilePath
             isDir       <- doesDirectoryExist absFilePath
 
-            putStrLn ("filePath: " ++ filePath)
-            putStrLn ("collapsedPath: " ++ collapsedPath)
-            putStrLn ("absFilePath: " ++ absFilePath)
+            --putStrLn ("filePath: " ++ filePath)
+            --putStrLn ("collapsedPath: " ++ collapsedPath)
+            --putStrLn ("absFilePath: " ++ absFilePath)
 
             if  | isFile && hasTrailingSlash filePath       -> send301 sock (stripTail filePath)
                 | isFile                                    -> sendFile isHead absFilePath sock
@@ -284,7 +283,7 @@ respond (method, filePath) root sock flags = do
         isRestricted ('.':_) = "serve-dotfiles" `notElem` flags
         isRestricted _       = False
                 
-        serveDirectory :: String -> Bool -> IO ()
+        serveDirectory :: String -> Bool -> IO String
         serveDirectory absPath isHead = do
             let indexPath = absPath ++ "/index.html"
             hasIndex <- doesFileExist indexPath
@@ -293,7 +292,7 @@ respond (method, filePath) root sock flags = do
                 | otherwise -> sendGeneratedIndex absPath
 
         -- Generates and sends a file-browser style index.html
-        sendGeneratedIndex :: String -> IO ()
+        sendGeneratedIndex :: String -> IO String
         sendGeneratedIndex absPath = do
             dirListRaw  <- listDirectory absPath
             let dirList = filter (not . isRestricted) dirListRaw
@@ -336,10 +335,9 @@ doHttp root sock cliAddr flags = loop BS.empty
             (method, path, newLeftovers) <- httpDecode sock leftovers
             unless (null method) $ do
                 timestamp <- getTimeStamp
-                putStrLn (timestamp ++ " " ++ show cliAddr ++ ": " ++ method ++ " " ++ path)
-
-                respond (method, path) root sock flags
-
+                statusLog <- respond (method, path) root sock flags
+                putStrLn (timestamp ++ " " ++ show cliAddr ++ ": " ++ method ++ " " ++ path ++ " -> " ++ statusLog)
+                
                 -- Recursively wait for the next request on the same socket
                 loop newLeftovers 
 
