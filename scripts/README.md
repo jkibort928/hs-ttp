@@ -35,7 +35,7 @@ Ensure `hs-ttp` and `wrk` are on your `PATH` (e.g., `~/.local/bin`).
 
 **Termux (Android):**
 
-    pkg update && pkg install -y clang make git openssl luajit apache2 darkhttpd lighttpd nginx miniserve busybox python
+    pkg update && pkg install -y clang make git openssl luajit apache2 darkhttpd lighttpd nginx miniserve caddy busybox python
     git clone https://github.com/wg/wrk.git "$TMPDIR/wrk"
     make -C "$TMPDIR/wrk" -j"$(nproc)" CC=clang WITH_OPENSSL="$PREFIX" WITH_LUAJIT="$PREFIX" CFLAGS="-I$PREFIX/include/luajit-2.1"
     cp "$TMPDIR/wrk/wrk" "$PREFIX/bin/" && rm -rf "$TMPDIR/wrk"
