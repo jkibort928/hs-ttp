@@ -30,12 +30,12 @@ Ensure `hs-ttp` and `wrk` are on your `PATH` (e.g., `~/.local/bin`).
 **Fedora:**
 
     sudo dnf install -y gcc make perl-core git httpd lighttpd nginx caddy busybox python3
-    git clone [https://github.com/wg/wrk.git](https://github.com/wg/wrk.git) /tmp/wrk && make -C /tmp/wrk -j"$(nproc)"
+    git clone https://github.com/wg/wrk.git /tmp/wrk && make -C /tmp/wrk -j"$(nproc)"
     mkdir -p ~/.local/bin && cp /tmp/wrk/wrk ~/.local/bin/ && rm -rf /tmp/wrk
 
 **Termux (Android):**
 
     pkg update && pkg install -y clang make git openssl luajit apache2 darkhttpd lighttpd nginx miniserve busybox python
-    git clone [https://github.com/wg/wrk.git](https://github.com/wg/wrk.git) "$TMPDIR/wrk"
+    git clone https://github.com/wg/wrk.git "$TMPDIR/wrk"
     make -C "$TMPDIR/wrk" -j"$(nproc)" CC=clang WITH_OPENSSL="$PREFIX" WITH_LUAJIT="$PREFIX"
     cp "$TMPDIR/wrk/wrk" "$PREFIX/bin/" && rm -rf "$TMPDIR/wrk"
