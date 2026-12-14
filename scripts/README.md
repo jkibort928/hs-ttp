@@ -8,16 +8,26 @@ Verifies directory indexing, static file delivery, URL-decoded spaces, 404s, hid
 
 ## `bench.sh`
 
-Benchmarks `hs-ttp` against installed local HTTP servers (`darkhttpd`, `lighttpd`, `miniserve`, `caddy`, `nginx`, `apache2`/`httpd`, `busybox`, `python3`) using `wrk` keep-alive connections, skipping any missing servers.
+Benchmarks `hs-ttp` (by default) or all installed comparison servers (`darkhttpd`, `lighttpd`, `miniserve`, `caddy`, `nginx`, `apache2`/`httpd`, `busybox`, `python3`) using `wrk` keep-alive connections, and writes a timestamped CSV to `scripts/runs/`.
 
-    ./scripts/bench.sh          # Standard: 5s runs, 50c/250c concurrency, 50MB bulk payload
-    ./scripts/bench.sh --light  # Low-RAM/mobile: 2s runs, 10c/50c concurrency, 10MB bulk payload
+    ./scripts/bench.sh                    # Standard: hs-ttp only (5s runs, 50c/250c, 50MB bulk)
+    ./scripts/bench.sh --light            # Low-RAM/mobile: hs-ttp only (2s runs, 10c/50c, 10MB bulk)
+    ./scripts/bench.sh --light --all      # Benchmark hs-ttp + all installed opponents
+    ./scripts/bench.sh --label nodelay    # Tag the CSV and plot point with a custom label
 
 ### Parameters & Metrics
 
-* **Config variables** (top of `scripts/bench.sh`): `BASE_PORT` (`18080`), `DURATION`, `CONC_LOW`, `CONC_HIGH`, `BULK_MB`. Uses `/dev/shm` when writable to avoid disk I/O bottlenecks.
+* **CSV output (`scripts/runs/`)**: Git-ignored CSV files capturing `timestamp`, `host`, `arch`, `hsttp_version`, `git_rev`, `label`, `mode`, `server`, `idle_rss_kb`, `peak_rss_kb`, `rps_low`, `p99_low_ms`, `rps_high`, `p99_high_ms`, `bulk_1c_mbps`, and `bulk_8c_mbps`.
 * **RSS (Resident Set Size)**: Physical RAM actively used by the server process (`/proc/<pid>/status`). `Idle RSS` (`VmRSS`) is measured right after warmup; `Peak RSS` (`VmHWM`) is peak physical RAM during the run.
-* **RPS (Requests Per Second)**: Completed HTTP requests per second at baseline (`CONC_LOW`) and high (`CONC_HIGH`) concurrency, alongside `p99 Lat` (99th-percentile latency) and `Bulk (1c)` / `Bulk (8c)` throughput (`MB/s`).
+* **RPS & Bulk**: Completed requests/sec (`CONC_LOW` and `CONC_HIGH`), 99th-percentile latency (`p99 Lat`), and bulk transfer throughput (`Bulk (1c)` and `Bulk (8c)` in `MB/s`).
+
+## `plot.py`
+
+Reads CSVs from `scripts/runs/`, prints ASCII bar comparisons in the terminal, and writes an HTML/SVG progression report (`scripts/runs/report.html`) plotting `hs-ttp` chronologically across runs against horizontal reference lines from the latest opponent run on the same host and profile.
+
+    ./scripts/plot.py                     # Plot all runs grouped by host and profile
+    ./scripts/plot.py --log               # Use logarithmic Y-axis (helpful before TCP_NODELAY)
+    ./scripts/plot.py --mode light        # Filter to light runs only
 
 ## Dependencies
 
@@ -27,11 +37,13 @@ Ensure `hs-ttp` and `wrk` are on your `PATH` (e.g., `~/.local/bin`).
 
     sudo apt update && sudo apt install -y wrk apache2 darkhttpd lighttpd nginx caddy busybox python3
 
-**Fedora:**
+**Fedora (`dev` Distrobox):**
 
-    sudo dnf install -y gcc make perl-core git httpd lighttpd nginx caddy busybox python3
+    sudo dnf install -y gcc make perl-core git darkhttpd httpd lighttpd nginx caddy busybox python3
     git clone https://github.com/wg/wrk.git /tmp/wrk && make -C /tmp/wrk -j"$(nproc)"
     mkdir -p ~/.local/bin && cp /tmp/wrk/wrk ~/.local/bin/ && rm -rf /tmp/wrk
+
+*(Optional: `cargo install miniserve` if Rust/Cargo is installed.)*
 
 **Termux (Android):**
 
