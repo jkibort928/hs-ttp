@@ -42,15 +42,16 @@ main = do
         putStrLn $ "hs-ttp v" ++ serverVersion
         exitSuccess
         
-    when (null argv) $ 
-        throw (Error "Error: No arguments specified")
     unless (checkFlags flags) $ 
         throw (Error "Error: Invalid flag")
     unless (checkOpts opts optArgs) $ 
         throw (Error "Error: Invalid options")    
 
-    let rootDir = head argv
-        port    = getOpt ["p", "port"] defaultPort opts optArgs
+    rootDir <- case argv of
+        (dir:_) -> pure dir
+        []      -> throw (Error "Error: No arguments specified")
+
+    let port = getOpt ["p", "port"] defaultPort opts optArgs
         
     runServer port (serverFunc flags) [rootDir]
         where

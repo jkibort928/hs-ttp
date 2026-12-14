@@ -87,14 +87,14 @@ readRequest sock leftovers = do
         delim = BSC.pack "\r\n\r\n"
         overlapSz = (BS.length delim) - 1 -- A delim can only be split with a max of n-1 on each side
 
-        -- Splits a ByteString immediately after the first occurrence of a delimiter.
+        -- Splits a ByteString immediately after the first occurrence of a seperator.
         -- The delimiter is kept on the left side of the split.
         splitAfter :: BS.ByteString -> BS.ByteString -> (BS.ByteString, BS.ByteString)
-        splitAfter delim buff = case BS.breakSubstring delim buff of
+        splitAfter sep buff = case BS.breakSubstring delim buff of
             (before, matchAndAfter)
                 | BS.null matchAndAfter -> (buff, BS.empty)
                 | otherwise             -> 
-                    let (match, after) = BS.splitAt (BS.length delim) matchAndAfter
+                    let (match, after) = BS.splitAt (BS.length sep) matchAndAfter
                     in (before `BS.append` match, after)
         
         getHeaders :: BS.ByteString -> BS.ByteString -> IO (BS.ByteString, BS.ByteString)
@@ -265,7 +265,7 @@ respond (method, filePath) root sock flags = do
             if  | isFile && hasTrailingSlash filePath       -> send301 sock (stripTail filePath)
                 | isFile                                    -> sendFile isHead absFilePath sock
                 | isDir && not (hasTrailingSlash filePath)  -> send301 sock (filePath ++ "/")
-                | isDir                                     -> serveDirectory absFilePath isHead
+                | isDir                                     -> serveDirectory absFilePath
                 | otherwise                                 -> send404 sock
 
     where
@@ -283,8 +283,8 @@ respond (method, filePath) root sock flags = do
         isRestricted ('.':_) = "serve-dotfiles" `notElem` flags
         isRestricted _       = False
                 
-        serveDirectory :: String -> Bool -> IO String
-        serveDirectory absPath isHead = do
+        serveDirectory :: String -> IO String
+        serveDirectory absPath = do
             let indexPath = absPath ++ "/index.html"
             hasIndex <- doesFileExist indexPath
             if  | hasIndex  -> sendFile isHead indexPath sock
