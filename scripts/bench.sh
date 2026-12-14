@@ -168,9 +168,27 @@ start_server() {
       ;;
     nginx)
       mkdir -p "$TMPDIR/nginx_tmp"
-      printf 'worker_processes auto;\npid %s/nginx.pid;\nerror_log /dev/null crit;\nevents { worker_connections 1024; }\nhttp {\n  access_log off;\n  sendfile on;\n  tcp_nopush on;\n  client_body_temp_path %s/nginx_tmp;\n  server {\n    listen 127.0.0.1:%s;\n    root %s;\n  }\n}\n' \
-        "$TMPDIR" "$TMPDIR" "$port" "$WEBROOT" > "$TMPDIR/nginx.conf"
-      "${prefix[@]}" nginx -c "$TMPDIR/nginx.conf" -g "daemon off;" >/dev/null 2>&1 &
+      cat > "$TMPDIR/nginx.conf" <<CONF
+worker_processes auto;
+pid $TMPDIR/nginx.pid;
+error_log /dev/null crit;
+events { worker_connections 1024; }
+http {
+  access_log off;
+  sendfile on;
+  tcp_nopush on;
+  client_body_temp_path $TMPDIR/nginx_tmp/client_body;
+  proxy_temp_path $TMPDIR/nginx_tmp/proxy;
+  fastcgi_temp_path $TMPDIR/nginx_tmp/fastcgi;
+  uwsgi_temp_path $TMPDIR/nginx_tmp/uwsgi;
+  scgi_temp_path $TMPDIR/nginx_tmp/scgi;
+  server {
+    listen 127.0.0.1:$port;
+    root $WEBROOT;
+  }
+}
+CONF
+      "${prefix[@]}" nginx -p "$TMPDIR" -e /dev/null -c "$TMPDIR/nginx.conf" -g "daemon off;" >/dev/null 2>&1 &
       ;;
     apache2)
       local conf="$TMPDIR/apache.conf"
