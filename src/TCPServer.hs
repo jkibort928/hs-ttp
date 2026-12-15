@@ -58,7 +58,9 @@ acceptLoop server args sock = forever $ do
         -- We use const because forkFinally expects a function that takes an argument,
         --   but we don't want to take an argument when we gracefully close, so we ignore it.
         -- Const just "eats" an argument essentially
-        handleConn (conn, peer) = void $ forkFinally (server args conn peer) (const $ gracefulClose conn 5000)
+        handleConn (conn, peer) = void $ forkFinally
+                    (server args conn peer)
+                    (const $ void (E.try (gracefulClose conn 5000) :: IO (Either E.SomeException ())))
 
 -- Runs the server on the given port, using server as the main function to run for each connection
 runServer :: ServiceName -> ([String] -> Socket -> SockAddr -> IO a) -> [String] -> IO ()

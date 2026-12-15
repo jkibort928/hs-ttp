@@ -77,6 +77,43 @@ else
   FAILURES=$((FAILURES + 1))
 fi
 
+# Verify small.txt body matches exactly
+SMALL_BODY=$(curl -s "http://127.0.0.1:$PORT/small.txt")
+if [[ "$SMALL_BODY" == "hello world" ]]; then
+  printf "PASS  %-26s exact match\n" "small.txt body"
+else
+  printf "FAIL  %-26s got '%s'\n" "small.txt body" "$SMALL_BODY"
+  FAILURES=$((FAILURES + 1))
+fi
+
+# Verify symlink inside root is allowed, external symlink is blocked (403)
+OUTSIDE_FILE=$(mktemp "$(dirname "$TMPDIR")/hsttp_outside.XXXXXX")
+printf "outside secret\n" > "$OUTSIDE_FILE"
+ln -s "$TMPDIR/small.txt" "$TMPDIR/link_inside.txt"
+ln -s "$OUTSIDE_FILE" "$TMPDIR/link_outside.txt"
+
+check_code "GET internal symlink"      "200" "http://127.0.0.1:$PORT/link_inside.txt"
+check_code "GET external symlink 403"  "403" "http://127.0.0.1:$PORT/link_outside.txt"
+
+# Verify --follow-symlinks allows external symlink and delivers exact content
+PORT_SYM=$((PORT + 1))
+hs-ttp --follow-symlinks -p "$PORT_SYM" "$TMPDIR" >/dev/null 2>&1 &
+SYM_PID=$!
+sleep 0.4
+
+SYM_CODE=$(curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:$PORT_SYM/link_outside.txt")
+SYM_BODY=$(curl -s "http://127.0.0.1:$PORT_SYM/link_outside.txt")
+kill "$SYM_PID" 2>/dev/null || true
+wait "$SYM_PID" 2>/dev/null || true
+rm -f "$OUTSIDE_FILE"
+
+if [[ "$SYM_CODE" == "200" && "$SYM_BODY" == "outside secret" ]]; then
+  printf "PASS  %-26s HTTP 200 + exact match\n" "--follow-symlinks"
+else
+  printf "FAIL  %-26s HTTP %s, body='%s'\n" "--follow-symlinks" "$SYM_CODE" "$SYM_BODY"
+  FAILURES=$((FAILURES + 1))
+fi
+
 echo ""
 if [[ "$FAILURES" -gt 0 ]]; then
   echo "$FAILURES check(s) failed."

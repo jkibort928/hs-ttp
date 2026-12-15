@@ -12,6 +12,7 @@ hs-ttp [OPTIONS] <DIRECTORY>
     --serve-dotfiles:   Allow the server to serve hidden files (files that begin with a period)
 
     --no-index:         Disable auto-generated index pages for directories lacking index.html files
+    --follow-symlinks:  Allow serving symlinks whose targets resolve outside the root directory
 
 <DIRECTORY>:
     The directory to be used as the root of the HTTP server.

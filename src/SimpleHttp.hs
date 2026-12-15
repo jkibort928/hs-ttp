@@ -4,7 +4,7 @@ module SimpleHttp ( doHttp ) where
 -- Library Imports
 import Data.Int
 import Data.Char ( isControl )
-import Data.List ( sort, intercalate )
+import Data.List ( sort, intercalate, isPrefixOf )
 import Data.List.Split ( splitOn )
 import Data.Time
 import qualified Data.Text as T
@@ -163,8 +163,8 @@ httpDecode sock leftovers = do
         
 
 -- Sends the requested file, crafting the HTTP request
-sendFile :: Bool -> String -> Socket -> IO String
-sendFile isHead filePath sock = do
+sendFile :: Bool -> Bool -> FilePath -> String -> Socket -> IO String
+sendFile isHead allowExternalSymlinks canonRoot filePath sock = do
 
     hasAccess <- fileAccess filePath True False False
 
@@ -174,29 +174,35 @@ sendFile isHead filePath sock = do
         send403 sock
     else do
 
-        -- Resolve symlinks for the true size of the file
+        -- Resolve symlinks for the true path and size of the file
         canonPath <- canonicalizePath filePath
-        fileSize <- getFileSize canonPath
+        if not allowExternalSymlinks && not (isWithinRoot canonRoot canonPath) then
+            send403 sock
+        else do
+            fileSize <- getFileSize canonPath
 
-        let mimeType = getMime filePath
+            let mimeType = getMime filePath
 
-        -- TODO: Let the response line be interchangeable so this function can be used to send 404.html?
-        let header = BSC.pack $ "HTTP/1.1 200 OK\r\n" ++
-                                serverHeader ++
-                                "Connection: keep-alive\r\n" ++
-                                "Content-Length: " ++ (show fileSize) ++ "\r\n" ++
-                                "Content-Type: " ++ mimeType ++ "\r\n" ++
-                                "X-Content-Type-Options: nosniff\r\n" ++
-                                "\r\n"
-        sendAll sock header
+            -- TODO: Let the response line be interchangeable so this function can be used to send 404.html?
+            let header = BSC.pack $ "HTTP/1.1 200 OK\r\n" ++
+                                    serverHeader ++
+                                    "Connection: keep-alive\r\n" ++
+                                    "Content-Length: " ++ (show fileSize) ++ "\r\n" ++
+                                    "Content-Type: " ++ mimeType ++ "\r\n" ++
+                                    "X-Content-Type-Options: nosniff\r\n" ++
+                                    "\r\n"
+            sendAll sock header
 
-        unless isHead $ do
-            fileContents <- BSL.readFile filePath
-            sendChunks sock fileContents
+            unless isHead $ do
+                fileContents <- BSL.readFile filePath
+                sendChunks sock fileContents
 
-        return "200 OK"
+            return "200 OK"
             
     where
+        isWithinRoot :: FilePath -> FilePath -> Bool
+        isWithinRoot root path = root == path || (root ++ "/") `isPrefixOf` path
+    
         getMime :: String -> String
         getMime path = BSC.unpack $ defaultMimeLookup (T.pack path)
     
@@ -247,6 +253,7 @@ sendHtmlIndex isHead path contents sock = do
 respond :: (String, String) -> String -> Socket -> [String] -> IO String
 respond (method, filePath) root sock flags = do
     absRoot <- makeAbsolute root
+    canonRoot <- canonicalizePath absRoot
 
     case collapsePath filePath of
         Nothing -> send403 sock -- Forbidden; Invalid path or hidden file
@@ -263,9 +270,9 @@ respond (method, filePath) root sock flags = do
             --putStrLn ("absFilePath: " ++ absFilePath)
 
             if  | isFile && hasTrailingSlash filePath       -> send301 sock (stripTail filePath)
-                | isFile                                    -> sendFile isHead absFilePath sock
+                | isFile                                    -> sendFile isHead allowExternalSymlinks canonRoot absFilePath sock
                 | isDir && not (hasTrailingSlash filePath)  -> send301 sock (filePath ++ "/")
-                | isDir                                     -> serveDirectory absFilePath
+                | isDir                                     -> serveDirectory canonRoot absFilePath
                 | otherwise                                 -> send404 sock
 
     where
@@ -278,16 +285,18 @@ respond (method, filePath) root sock flags = do
         stripTail :: String -> String
         stripTail []    = []
         stripTail s     = init s
+
+        allowExternalSymlinks = "follow-symlinks" `elem` flags
         
         isRestricted :: String -> Bool
         isRestricted ('.':_) = "serve-dotfiles" `notElem` flags
         isRestricted _       = False
                 
-        serveDirectory :: String -> IO String
-        serveDirectory absPath = do
+        serveDirectory :: FilePath -> String -> IO String
+        serveDirectory cRoot absPath = do
             let indexPath = absPath ++ "/index.html"
             hasIndex <- doesFileExist indexPath
-            if  | hasIndex  -> sendFile isHead indexPath sock
+            if  | hasIndex  -> sendFile isHead allowExternalSymlinks cRoot indexPath sock
                 | "no-index" `elem` flags -> send404 sock
                 | otherwise -> sendGeneratedIndex absPath
 

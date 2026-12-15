@@ -12,7 +12,7 @@ possibleLOpts :: [String]
 -- Define short flags
 possibleFlags = ["h"]
 -- Define long flags
-possibleLFlags = ["help", "version", "serve-dotfiles", "no-index"]
+possibleLFlags = ["help", "version", "serve-dotfiles", "no-index", "follow-symlinks"]
 
 -- Define short options
 possibleOpts = ["p"]
